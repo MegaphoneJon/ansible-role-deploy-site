@@ -1,7 +1,7 @@
 # Necessary because the parent directory isn't "web" so ownership is not the run_as_user
-- name: Allow access to git repo for run_as_user
+- name: Allow access to git repo for the deploy user
   command: "git config --global --add safe.directory {{ gitroot }}"
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 
 - name: Check if 'main' branch exists
@@ -9,7 +9,7 @@
   args:
     chdir: "{{ gitroot }}"
   register: main_branch_check
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
   changed_when: false
   failed_when: false 
 
@@ -17,29 +17,29 @@
   git:
     repo: https://github.com/civicrm/civicrm-standalone.git
     dest: "{{ gitroot }}"
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
   when: main_branch_check.stdout | trim == ""
 
 - name: Change branch name to "main"
   command: git branch -m master main
   args:
     chdir: "{{ gitroot }}"
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
   when: main_branch_check.stdout | trim == ""
 
 - name: Set the remote to the actual git repo
   command: git remote set-url origin {{ git_repo_url }}
   args:
     chdir: "{{ gitroot }}"
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 - name: Create the web folder
   file:
     path: "{{ webroot }}"
     state: directory
-    owner: "{{ run_as_user }}"
+    owner: "{{ deploy_user }}"
     group: "{{ run_as_user }}"
-    mode: '0770'
+    mode: "{{ '02750' if deploy_user != run_as_user else '0770' }}"
 
 - name: Move the existing public/, index.php, .htaccess and the ext/ files and directories under the webroot.
   command: "git mv {{ item }} {{ webroot }}/"
@@ -51,7 +51,7 @@
     - index.php
     - .htaccess
     - ext
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 - name: Set the appRootPath to reflect the nested structure of the standalone codebase.
   lineinfile:
@@ -79,7 +79,7 @@
     command: require
     working_dir: "{{ gitroot }}"
     arguments: "civicrm/civicrm-core:'{{ civi_ver.content }}' civicrm/civicrm-packages:'{{ civi_ver.content }}'"
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 - name: git add
   command: git add -A
@@ -87,7 +87,7 @@
     chdir: "{{ gitroot }}"
   register: add_result
   changed_when: add_result.stdout != ''
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 - name: git commit
   command: git commit -m "Nested webroot structure for standalone"
@@ -96,7 +96,7 @@
   register: commit_result
   changed_when: commit_result.rc == 0 or 'nothing to commit, working tree clean' in commit_result.stdout
   failed_when: 'commit_result.rc != 0 and not "nothing to commit, working tree clean" in commit_result.stdout_lines'
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 - name: Composer install (standalone - takes at least 3 minutes)
   composer:
@@ -104,4 +104,4 @@
     working_dir: "{{ gitroot }}"
     composer_executable: "{{ ansible_facts.env.HOME + '/bin/composer' if 'mayfirst_ng_site' in group_names else '/usr/local/bin/composer' }}"
     executable: "{{ php_path|default(omit) }}"
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"

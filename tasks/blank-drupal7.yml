@@ -2,14 +2,14 @@
 - name: change webroot folder ownership
   file:
     path: "{{ webroot }}/.."
-    owner: "{{ run_as_user }}"
+    owner: "{{ deploy_user }}"
     group: "{{ run_as_user }}"
 
 - name: Download Drupal 7
   command: "drush dl drupal-7 -y --destination={{ webroot }}/.. --drupal-project-rename=web"
   args:
     creates: "{{ webroot }}/authorize.php"
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 - name: Install Drupal with drush.
   command: >
@@ -22,7 +22,7 @@
   args:
     chdir: "{{ webroot }}"
     creates: "{{ webroot }}/sites/default/settings.php"
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
   notify:
     - restart apache
     - restart php-fpm
@@ -31,7 +31,7 @@
   stat: "path={{ civiroot }}/Civi.php"
   register: civi_installed
   ignore_errors: true
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 - name: Download the latest Civi tarball
   get_url:
@@ -46,4 +46,4 @@
     remote_src: yes
     creates: "{{ civiroot }}/composer.json"
   when: civi_installed.stat.exists == false and civicrm == 'Yes'
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"

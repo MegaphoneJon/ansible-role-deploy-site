@@ -4,6 +4,7 @@
   register: drupal_installed
   failed_when: false
   changed_when: false
+  become_user: "{{ run_as_user }}"
 
 - name: clone an existing site
   git:
@@ -14,7 +15,7 @@
     track_submodules: no
     key_file: "{{ ssh_key_location + '/id_ed25519' if ssh_key_location is defined else omit }}"
     ssh_opts: "{{ '-o UserKnownHostsFile=' + ssh_key_location + '/known_hosts' if ssh_key_location is defined else omit }}"
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 - name: set an HTTP git push URL
   git_config:
@@ -22,22 +23,24 @@
     value: "{{ git_repo_push_url }}"
     scope: local
     repo: "{{ gitroot }}"
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
   when: (env == 'Test' or env == 'Live') and git_repo_name is not none
 
 - name: Create CiviCRM uploads folder
   file:
     path: "{{ civicrm_settings_php_path }}"
     state: directory
+    owner: "{{ deploy_user }}"
+    group: "{{ run_as_user }}"
   when: civicrm == 'Yes'
 
 - name: Add civicrm.settings.php
   template:
     src: templates/civicrm.settings.j2
     dest: "{{ civicrm_settings_php_path }}/civicrm.settings.php"
-    owner: "{{ run_as_user }}"
+    owner: "{{ deploy_user }}"
     group: "{{ run_as_user }}"
-    mode: 0660
+    mode: "{{ '0640' if deploy_user != run_as_user else '0660' }}"
   when: civicrm == 'Yes'
   tags: civicrm.settings.php
 
@@ -48,7 +51,9 @@
     mode: g+w
     recurse: yes
   become_user: root
-  when: civicrm == 'Yes'
+  # With a deploy user, run_as_user owns these folders; site-permissions
+  # manages them.
+  when: civicrm == 'Yes' and deploy_user == run_as_user
 
 - name: Get table names for Views integration
   command: "mysql -u{{ db_user }} -p{{ lookup('passwordstore', client + '/' + hostname + '/' + bare_url + '/mysql') }} {{ crm_db_name }} --skip-column-names --silent -e 'SHOW TABLES LIKE \"civi%\"'"
@@ -71,7 +76,7 @@
   file:
     path: "{{ webroot }}/sites/default"
     state: directory
-    owner: "{{ run_as_user }}"
+    owner: "{{ deploy_user }}"
     group: "{{ run_as_user }}"
   when: (cms == 'Drupal' or cms == 'Drupal8')
 
@@ -79,7 +84,7 @@
   template:
     src: templates/{{ cms }}-settings.j2
     dest: "{{ webroot }}/sites/default/settings.php"
-    owner: "{{ run_as_user }}"
+    owner: "{{ deploy_user }}"
     group: "{{ run_as_user }}"
   when: (cms == 'Drupal' or cms == 'Drupal8') and 'pantheon' not in group_names
   tags: settings.php
@@ -88,7 +93,7 @@
   template:
     src: templates/{{ cms }}-settings.j2
     dest: "{{ webroot }}/settings.php"
-    owner: "{{ run_as_user }}"
+    owner: "{{ deploy_user }}"
     group: "{{ run_as_user }}"
   when: cms == 'Backdrop'  and 'pantheon' not in group_names
   tags: settings.php
@@ -96,7 +101,7 @@
 - name: Create wp-config.php
   shell: |
     wp config create --force --dbname='{{ cms_db_name }}' --dbuser='{{ db_user }}' --dbpass='{{ lookup('passwordstore', client + '/' + hostname + '/' + bare_url + '/mysql') }}' {% if cms_table_prefix|default('blank', True) != 'blank' %}--dbprefix='{{ cms_table_prefix}}'{% endif %} --path='{{ webroot }}'
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
   when: cms == 'WordPress' and 'pantheon' not in group_names
   tags: wp-config.php
 
@@ -112,11 +117,16 @@
       define( 'WP_CACHE', "{{ (env == 'Dev') | ternary(false, true) }}" );
       define( 'WPO_ADVANCED_CACHE', "{{ (env == 'Dev') | ternary(false, true) }}" );
       define( 'DISABLE_WP_CRON', true);
+      {% if deploy_user != run_as_user and env != 'Dev' %}
+      // PHP can't write the code, so turn off plugin/theme/core installs and
+      // updates. Not on Dev, where the upgrade roles run wp-cli updates.
+      define( 'DISALLOW_FILE_MODS', true );
+      {% endif %}
       // For WP multisites:
       if (PHP_SAPI === 'cli') {
         $_SERVER['HTTP_HOST'] ??= '';
       }
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
   when: cms == 'WordPress' and 'pantheon' not in group_names
   tags: wp-config.php
 
@@ -130,7 +140,7 @@
       # Disable WP Mail SMTP
       define( 'WPMS_ON', TRUE );
       define( 'WPMS_MAILER', 'mail' );
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
   when: cms == 'WordPress' and 'pantheon' not in group_names and env == 'Dev'
   tags: wp-config.php
 
@@ -138,6 +148,6 @@
   template:
     src: templates/wp-config-local.pantheon.j2
     dest: "{{ webroot }}/wp-config-local.php"
-    owner: "{{ run_as_user }}"
+    owner: "{{ deploy_user }}"
     group: "{{ run_as_user }}"
   when: cms == 'WordPress' and 'pantheon' in group_names

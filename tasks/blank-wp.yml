@@ -2,14 +2,14 @@
   command: "wp core download --path={{ webroot }}"
   args:
     creates: "{{ webroot }}/wp-load.php"
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 - name: Create wp-config.php
   shell: |
     wp config create --dbname='{{ cms_db_name }}' --dbuser='{{ db_user }}' --dbpass='{{ lookup('passwordstore', client + '/' + hostname + '/' + bare_url + '/mysql') }}' {% if cms_table_prefix|default('blank', True) != 'blank' %}--dbprefix='{{ cms_table_prefix}}'{% endif %} --path='{{ webroot }}'
   args:
     creates: "{{ webroot }}/wp-config.php"
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
   tags: wp-config.php
 
 - name: Additional wp-config.php settings
@@ -24,7 +24,12 @@
       define( 'WP_CACHE', "{{ (env == 'Dev') | ternary(false, true) }}" );
       define( 'WPO_ADVANCED_CACHE', "{{ (env == 'Dev') | ternary(false, true) }}" );
       define( 'DISABLE_WP_CRON', true);
-  become_user: "{{ run_as_user }}"
+      {% if deploy_user != run_as_user and env != 'Dev' %}
+      // PHP can't write the code, so turn off plugin/theme/core installs and
+      // updates. Not on Dev, where the upgrade roles run wp-cli updates.
+      define( 'DISALLOW_FILE_MODS', true );
+      {% endif %}
+  become_user: "{{ deploy_user }}"
   when: cms == 'WordPress' and 'pantheon' not in group_names
 
 - name: Additional wp-config.php settings (for dev site)
@@ -37,14 +42,14 @@
       # Disable WP Mail SMTP
       define( 'WPMS_ON', TRUE );
       define( 'WPMS_MAILER', 'mail' );
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
   when: cms == 'WordPress' and 'pantheon' not in group_names and env == 'Dev'
 
 - name: Run the WP installer
   command: "wp core install --url={{ bare_url }} --title='{{ site_title }}' --admin_user=admin --admin_email={{ admin_email }} --admin_password={{ lookup('passwordstore', client + '/' + hostname + '/' + bare_url + '/admin create=true length=32') }}  --path={{ webroot }}"
   changed_when: wpinstaller.stdout != "WordPress is already installed."
   register: wpinstaller
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
   notify:
     - restart apache
     - restart php-fpm
@@ -53,7 +58,7 @@
   command: "wp login install --activate --path={{ webroot }}"
   args:
     creates: "{{ webroot }}/wp-content/plugins/wp-cli-login-server"
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 - name: Download the latest Civi archive
   get_url:
@@ -68,9 +73,9 @@
     remote_src: yes
     creates: "{{ civiroot }}/composer.json"
   when: civicrm == 'Yes'
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 - name: Enable CiviCRM
   command: "wp plugin activate civicrm --path={{ webroot }}"
   when: civicrm == 'Yes'
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"

@@ -3,7 +3,7 @@
     command: create-project
     arguments: drupal/recommended-project "{{ gitroot }}" ^10.5
     working_dir: "{{ gitroot }}/.."
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 - name: escape this JSON
   set_fact:
@@ -14,14 +14,14 @@
     command: config
     arguments: "--json extra.drupal-scaffold.file-mapping '{{ file_mapping }}'"
     working_dir: "{{ gitroot }}"
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 - name: drush
   composer:
     command: require
     arguments: drush/drush
     working_dir: "{{ gitroot }}"
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 - name: Install Drupal with drush.
   command: >
@@ -35,7 +35,7 @@
   args:
     chdir: "{{ webroot }}"
     creates: "{{ webroot }}/sites/default/settings.php"
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
   notify:
     - restart apache
     - restart php-fpm
@@ -44,7 +44,7 @@
   template:
     src: "templates/{{ cms }}-settings.j2"
     dest: "{{ webroot }}/sites/default/settings.php"
-    owner: "{{ run_as_user }}"
+    owner: "{{ deploy_user }}"
     group: "{{ run_as_user }}"
     mode: 0660
   become_user: root
@@ -54,35 +54,35 @@
     command: config
     arguments: --no-plugins allow-plugins.cweagans/composer-patches true
     working_dir: "{{ gitroot }}"
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 - name: Enable Civi asset plugin
   composer:
     command: config
     arguments: --no-plugins allow-plugins.civicrm/civicrm-asset-plugin true
     working_dir: "{{ gitroot }}"
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 - name: Enable Civi downloads plugin
   composer:
     command: config
     arguments: --no-plugins allow-plugins.civicrm/composer-downloads-plugin true
     working_dir: "{{ gitroot }}"
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 - name: Enable Civi compile plugin
   composer:
     command: config
     arguments: --no-plugins allow-plugins.civicrm/composer-compile-plugin true
     working_dir: "{{ gitroot }}"
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 - name: Whitelist Civi compile plugins
   composer:
     command: config
     arguments: --json extra.compile-whitelist  '[ "civicrm/composer-compile-lib", "civicrm/civicrm-core" ]'
     working_dir: "{{ gitroot }}"
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 # That psr/simple-cache shouldn't be necessary forever I hope - but you need it for D11 at present.
 - name: Install CiviCRM
@@ -90,5 +90,5 @@
     command: require
     arguments: civicrm/civicrm-core civicrm/civicrm-packages civicrm/civicrm-drupal-8 psr/simple-cache:~1.0.1
     working_dir: "{{ gitroot }}"
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
   when: civicrm == 'Yes'

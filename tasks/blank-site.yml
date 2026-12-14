@@ -1,3 +1,8 @@
+# New sites only (the repo is new and empty), so there is no PHP-written
+# content yet: installers and other site code can run as the deploy user,
+# which they need to, because they write settings files into the code.
+# site-permissions gives PHP its writable dirs afterwards.
+
 - name: Check out civicrm-setup
   git:
     repo: https://github.com/civicrm/civicrm-setup
@@ -10,7 +15,7 @@
     path: "{{ civicrm_settings_php_path }}"
     state: directory
   when: civicrm == 'Yes' and cms != 'Standalone'
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 - name: Create CiviCRM templates/php folders
   file:
@@ -22,23 +27,23 @@
     - "{{ civicrm_custom_path }}"
     - "{{ civicrm_custom_path }}/templates"
   when: civicrm == 'Yes' and cms != 'Standalone'
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 - name: Create extensions directory
   file:
     path: "{{ webroot }}/{{ extensions_path }}"
     state: directory
   when: civicrm == 'Yes'
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 # FIXME: When can we do this? As root, yes. On May First, no. What about other nosudo situations? Probably not, huh.
 - name: Set file permissions
   file:
     dest: "{{ webroot }}"
-    owner: "{{ run_as_user }}"
+    owner: "{{ deploy_user }}"
     group: "{{ run_as_user }}"
     recurse: yes
-    mode: ug=rwX
+    mode: "{{ 'u=rwX,g=rX' if deploy_user != run_as_user else 'ug=rwX' }}"
   when: "run_as_user != ansible_user"
 
 - name: Run cv core:install
@@ -47,13 +52,13 @@
     chdir: "{{ webroot }}"
     creates: "{{ civicrm_settings_php_path }}/civicrm.settings.php"
   when: civicrm == 'Yes'
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 - name: Add civicrm.settings.php
   template:
     src: templates/civicrm.settings.j2
     dest: "{{ civicrm_settings_php_path }}/civicrm.settings.php"
-    owner: "{{ run_as_user }}"
+    owner: "{{ deploy_user }}"
     group: "{{ run_as_user }}"
     mode: 0440
   when: civicrm == 'Yes'
@@ -70,7 +75,7 @@
   template:
     src: "templates/{{ cms }}-settings.j2"
     dest: "{{ civicrm_settings_php_path }}/settings.php"
-    owner: "{{ run_as_user }}"
+    owner: "{{ deploy_user }}"
     group: "{{ run_as_user }}"
     mode: 0660
   tags: settings.php
@@ -79,6 +84,7 @@
 - name: Set a password on Standalone
   command: "cv --cwd={{ webroot }} api4 User.update +v 'uf_name={{ admin_email }}' +v 'password={{ lookup('passwordstore', client + '/' + hostname + '/' + bare_url + '/admin create=true length=32') }}' +w 'id = 1'"
   when: cms == 'Standalone'
+  become_user: "{{ deploy_user }}"
 
 - block:
   - name: Create a blank repo
@@ -86,15 +92,15 @@
     args:
       chdir: "{{ gitroot }}"
       creates: "{{ gitroot }}/.git"
-    become_user: "{{ run_as_user }}"
+    become_user: "{{ deploy_user }}"
 
   - name: set git name
     git_config:
       name: user.name
       repo: "{{ gitroot }}"
       scope: global
-      value: "{{ run_as_user }} on {{ inventory_hostname }}"
-    become_user: "{{ run_as_user }}"
+      value: "{{ deploy_user }} on {{ inventory_hostname }}"
+    become_user: "{{ deploy_user }}"
 
   - name: set git email
     git_config:
@@ -102,7 +108,7 @@
       repo: "{{ gitroot }}"
       scope: global
       value: 'none@megaphonetech.com'
-    become_user: "{{ run_as_user }}"
+    become_user: "{{ deploy_user }}"
 
   - name: set git remote
     git_config:
@@ -110,7 +116,7 @@
       value: "{{ git_repo_url }}"
       scope: local
       repo: "{{ gitroot }}"
-    become_user: "{{ run_as_user }}"
+    become_user: "{{ deploy_user }}"
 
   - name: set git remote fetch
     git_config:
@@ -118,7 +124,7 @@
       value: "+refs/heads/*:refs/remotes/origin/*"
       scope: local
       repo: "{{ gitroot }}"
-    become_user: "{{ run_as_user }}"
+    become_user: "{{ deploy_user }}"
 
   - name: set an HTTP git push URL
     git_config:
@@ -126,7 +132,7 @@
       value: "{{ git_repo_push_url }}"
       scope: local
       repo: "{{ gitroot }}"
-    become_user: "{{ run_as_user }}"
+    become_user: "{{ deploy_user }}"
     when: (env == 'Test' or env == 'Live')
 
   - name: git add
@@ -135,7 +141,7 @@
       chdir: "{{ gitroot }}"
     register: add_result
     changed_when: add_result.stdout != ''
-    become_user: "{{ run_as_user }}"
+    become_user: "{{ deploy_user }}"
 
   - name: git commit
     command: git commit -m "Initial commit (via Ansible)"
@@ -144,27 +150,27 @@
     register: commit_result
     changed_when: commit_result.rc == 0
     failed_when: 'commit_result.rc != 0 and not "nothing to commit, working tree clean" in commit_result.stdout_lines'
-    become_user: "{{ run_as_user }}"
+    become_user: "{{ deploy_user }}"
   when: git_repo_url is not none
 
 # it seems like running git commands in Ansible is buggy, leads to files being owned by root.
 - name: Set file permissions (again)
   file:
     dest: "{{ webroot }}"
-    owner: "{{ run_as_user }}"
+    owner: "{{ deploy_user }}"
     group: "{{ run_as_user }}"
     recurse: yes
-    mode: ug=rwX
+    mode: "{{ 'u=rwX,g=rX' if deploy_user != run_as_user else 'ug=rwX' }}"
   become_user: root
 
 - block:
   - name: fix git permissions
     file:
       dest: "{{ gitroot }}/.git"
-      owner: "{{ run_as_user }}"
+      owner: "{{ deploy_user }}"
       group: "{{ run_as_user }}"
       recurse: yes
-      mode: ug=rwX
+      mode: "{{ 'u=rwX,g=rX' if deploy_user != run_as_user else 'ug=rwX' }}"
     become_user: root
 
   - name: git add
@@ -173,7 +179,7 @@
       chdir: "{{ gitroot }}"
     register: add_result
     changed_when: add_result.stdout != ''
-    become_user: "{{ run_as_user }}"
+    become_user: "{{ deploy_user }}"
 
   - name: git commit
     command: git commit -m "Fix site permissions"
@@ -182,7 +188,7 @@
     register: commit_result
     changed_when: commit_result.rc == 0
     failed_when: 'commit_result.rc != 0 and not "nothing to commit, working tree clean" in commit_result.stdout_lines'
-    become_user: "{{ run_as_user }}"
+    become_user: "{{ deploy_user }}"
 
   - name: git push
     command: "git push --set-upstream origin {{ git_main_branch }}"
@@ -192,5 +198,5 @@
     when: internal_repo == "1" and (git_repo_push_url is not search("https://"))
     changed_when: push_result.rc == 0
     failed_when: not(push_result.rc == 0)
-    become_user: "{{ run_as_user }}"
+    become_user: "{{ deploy_user }}"
   when: git_repo_push_url is not none
