@@ -108,6 +108,19 @@
     - { name: user.email, value: none@megaphonetech.com }
     - { name: user.name, value: "{{ deploy_user }} on {{ inventory_hostname }}" }
   become_user: "{{ deploy_user }}"
+  when: env != 'Dev'
+
+# On dev sites developers commit as themselves, which a repo-level
+# identity would override. The upgrade roles set their own identity.
+- name: git config - no repo-level user/email on dev sites
+  community.general.git_config:
+    name: "{{ item }}"
+    scope: local
+    repo: "{{ gitroot }}"
+    state: absent
+  loop: [user.email, user.name]
+  become_user: "{{ deploy_user }}"
+  when: env == 'Dev'
 
 # Git ignores safe.directory in a repo's own config; it only works in the
 # global or system config.
